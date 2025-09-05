@@ -1,11 +1,16 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useApp } from '../context/AppContext'
 import { LegalGuideCard } from './LegalGuideCard'
-import { Shield, Car, Home, Building, AlertTriangle } from 'lucide-react'
+import { getStateLegalInfo, getDefaultLegalInfo, getAvailableStates } from '../data/stateLegalInfo'
+import { openaiService, handleApiError } from '../services/api'
+import { Shield, Car, Home, Building, AlertTriangle, Crown, RefreshCw, AlertCircle, MapPin } from 'lucide-react'
 
 export const LegalGuides = () => {
-  const { user } = useApp()
+  const { user, setAppError, clearError, updateUserState } = useApp()
   const [selectedGuide, setSelectedGuide] = useState(null)
+  const [stateLegalInfo, setStateLegalInfo] = useState(null)
+  const [isLoadingStateInfo, setIsLoadingStateInfo] = useState(false)
+  const [selectedState, setSelectedState] = useState(user.currentState || '')
 
   const guides = [
     {
@@ -90,6 +95,59 @@ export const LegalGuides = () => {
       state: user.currentState
     }
   ]
+
+  // Load state-specific legal information
+  useEffect(() => {
+    const loadStateLegalInfo = async () => {
+      if (!user.currentState || user.currentState === 'Unknown') {
+        setStateLegalInfo(getDefaultLegalInfo())
+        return
+      }
+
+      const stateInfo = getStateLegalInfo(user.currentState)
+      if (stateInfo) {
+        setStateLegalInfo(stateInfo)
+      } else if (user.subscriptionStatus === 'premium') {
+        // Try to generate state-specific info using AI for premium users
+        setIsLoadingStateInfo(true)
+        try {
+          const aiGeneratedInfo = await openaiService.generateStateLegalInfo(user.currentState)
+          setStateLegalInfo({
+            state: user.currentState,
+            rightsSummary: `State-specific rights information for ${user.currentState}`,
+            interactionProtocols: [
+              'Remain calm and respectful',
+              'Keep hands visible',
+              'State: "I am exercising my right to remain silent"',
+              'Do not consent to searches',
+              'Ask: "Am I free to go?"'
+            ],
+            scriptExamples: {
+              trafficStop: "Officer, I will comply with lawful orders. I'm exercising my right to remain silent and do not consent to searches.",
+              homeVisit: "Officer, I need to see a warrant. I'm exercising my right to remain silent.",
+              publicQuestioning: "Officer, I'm exercising my right to remain silent. Am I being detained?"
+            },
+            specificLaws: aiGeneratedInfo
+          })
+        } catch (error) {
+          console.error('Failed to generate state info:', error)
+          setStateLegalInfo(getDefaultLegalInfo())
+          setAppError(handleApiError(error, 'Failed to load state-specific information'))
+        } finally {
+          setIsLoadingStateInfo(false)
+        }
+      } else {
+        setStateLegalInfo(getDefaultLegalInfo())
+      }
+    }
+
+    loadStateLegalInfo()
+  }, [user.currentState, user.subscriptionStatus])
+
+  const handleStateChange = (newState) => {
+    setSelectedState(newState)
+    updateUserState(newState)
+  }
 
   if (selectedGuide) {
     return (

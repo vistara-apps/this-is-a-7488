@@ -6,9 +6,10 @@ import { LegalGuides } from './LegalGuides'
 import { ScriptGenerator } from './ScriptGenerator'
 import { RecordIncident } from './RecordIncident'
 import { Profile } from './Profile'
+import { ErrorDisplay, LoadingSpinner } from './ErrorBoundary'
 
 export const AppShell = ({ variant = 'default' }) => {
-  const { currentView } = useApp()
+  const { currentView, error, clearError, isLoading } = useApp()
 
   const renderCurrentView = () => {
     switch (currentView) {
@@ -49,6 +50,11 @@ export const AppShell = ({ variant = 'default' }) => {
         </header>
 
         <main className="pb-20">
+          <ErrorDisplay 
+            error={error} 
+            onDismiss={clearError}
+          />
+          {isLoading && <LoadingSpinner />}
           {renderCurrentView()}
         </main>
 

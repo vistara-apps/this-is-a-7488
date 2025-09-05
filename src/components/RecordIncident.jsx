@@ -2,31 +2,37 @@ import React, { useState, useRef } from 'react'
 import { useApp } from '../context/AppContext'
 import { RecordButton } from './RecordButton'
 import { ShareCard } from './ShareCard'
-import { Mic, Square, MapPin, Clock, FileText, Shield } from 'lucide-react'
+import { pinataService, handleApiError } from '../services/api'
+import { Mic, Square, MapPin, Clock, FileText, Shield, Upload, AlertCircle } from 'lucide-react'
 
 export const RecordIncident = () => {
-  const { user, location, addRecording, addIncidentCard } = useApp()
+  const { user, location, addRecording, addIncidentCard, setAppError, clearError, setAppLoading } = useApp()
   const [isRecording, setIsRecording] = useState(false)
   const [currentRecording, setCurrentRecording] = useState(null)
   const [showIncidentCard, setShowIncidentCard] = useState(false)
   const [recordingTime, setRecordingTime] = useState(0)
+  const [isUploading, setIsUploading] = useState(false)
   const mediaRecorderRef = useRef(null)
   const timerRef = useRef(null)
+  const audioChunksRef = useRef([])
 
   const startRecording = async () => {
     try {
+      clearError()
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const mediaRecorder = new MediaRecorder(stream)
       mediaRecorderRef.current = mediaRecorder
       
-      const audioChunks = []
+      audioChunksRef.current = []
       
       mediaRecorder.ondataavailable = (event) => {
-        audioChunks.push(event.data)
+        audioChunksRef.current.push(event.data)
       }
       
-      mediaRecorder.onstop = () => {
-        const audioBlob = new Blob(audioChunks, { type: 'audio/wav' })
+      mediaRecorder.onstop = async () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' })
+        
+        // Create local URL for immediate playback
         const audioUrl = URL.createObjectURL(audioBlob)
         
         const recording = {
@@ -35,12 +41,18 @@ export const RecordIncident = () => {
           timestamp: new Date().toISOString(),
           location: location,
           audioFilePath: audioUrl,
-          status: 'completed',
+          audioBlob: audioBlob, // Store blob for IPFS upload
+          status: 'local',
           duration: recordingTime
         }
         
         setCurrentRecording(recording)
         addRecording(recording)
+        
+        // Upload to IPFS if user is premium
+        if (user.subscriptionStatus === 'premium') {
+          await uploadToIPFS(recording, audioBlob)
+        }
         
         // Stop all tracks to free up the microphone
         stream.getTracks().forEach(track => track.stop())
@@ -73,7 +85,41 @@ export const RecordIncident = () => {
     }
   }
 
-  const createIncidentCard = () => {
+  const uploadToIPFS = async (recording, audioBlob) => {
+    setIsUploading(true)
+    try {
+      const metadata = {
+        userId: user.userId,
+        timestamp: recording.timestamp,
+        location: recording.location,
+        duration: recording.duration
+      }
+
+      const result = await pinataService.uploadAudio(audioBlob, metadata)
+      
+      // Update recording with IPFS information
+      const updatedRecording = {
+        ...recording,
+        ipfsHash: result.ipfsHash,
+        ipfsUrl: result.ipfsUrl,
+        status: 'uploaded'
+      }
+      
+      setCurrentRecording(updatedRecording)
+      
+      // Update the recording in the recordings array
+      // Note: In a real app, you'd want to update this more efficiently
+      
+    } catch (error) {
+      console.error('IPFS Upload Error:', error)
+      const errorMessage = handleApiError(error, 'Failed to upload to secure storage')
+      setAppError(errorMessage)
+    } finally {
+      setIsUploading(false)
+    }
+  }
+
+  const createIncidentCard = async () => {
     if (!currentRecording) return
 
     const card = {
@@ -85,9 +131,25 @@ export const RecordIncident = () => {
         location: currentRecording.location,
         duration: formatTime(currentRecording.duration),
         type: 'Audio Recording',
-        status: 'Documented'
+        status: currentRecording.status === 'uploaded' ? 'Securely Stored' : 'Locally Stored',
+        ipfsUrl: currentRecording.ipfsUrl || null
       },
-      shareableLink: `#incident/${currentRecording.recordingId}`
+      shareableLink: currentRecording.ipfsUrl || `#incident/${currentRecording.recordingId}`
+    }
+
+    // Upload incident card to IPFS if premium user
+    if (user.subscriptionStatus === 'premium') {
+      try {
+        setIsUploading(true)
+        const ipfsResult = await pinataService.uploadIncidentCard(card)
+        card.ipfsHash = ipfsResult.ipfsHash
+        card.shareableLink = ipfsResult.shareableLink
+      } catch (error) {
+        console.error('Failed to upload incident card to IPFS:', error)
+        // Continue with local storage
+      } finally {
+        setIsUploading(false)
+      }
     }
 
     addIncidentCard(card)

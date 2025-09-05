@@ -1,19 +1,68 @@
 import React, { useState } from 'react'
 import { useApp } from '../context/AppContext'
-import { User, Crown, MapPin, Mic, FileText, CreditCard, Star } from 'lucide-react'
+import { stripeService, subscriptionPlans, formatPrice } from '../services/stripe'
+import { handleApiError } from '../services/api'
+import { User, Crown, MapPin, Mic, FileText, CreditCard, Star, AlertCircle, CheckCircle } from 'lucide-react'
 
 export const Profile = () => {
-  const { user, upgradeSubscription, recordings, incidentCards } = useApp()
+  const { user, upgradeSubscription, cancelSubscription, setAppError, clearError, setAppLoading } = useApp()
   const [showPayment, setShowPayment] = useState(false)
+  const [isProcessing, setIsProcessing] = useState(false)
+  const [selectedPlan, setSelectedPlan] = useState('premium')
 
-  const handleUpgrade = () => {
-    // In a real app, this would integrate with Stripe
-    setShowPayment(true)
-    setTimeout(() => {
-      upgradeSubscription()
-      setShowPayment(false)
-      alert('Successfully upgraded to Premium!')
-    }, 2000)
+  const handleUpgrade = async (planType = 'premium') => {
+    setIsProcessing(true)
+    clearError()
+    
+    try {
+      let result
+      
+      if (planType === 'lifetime') {
+        result = await stripeService.createLifetimePayment(user.userId, user.email)
+      } else {
+        result = await stripeService.createSubscriptionCheckout(
+          subscriptionPlans.premium.id,
+          user.userId,
+          user.email
+        )
+      }
+
+      if (result.success) {
+        upgradeSubscription({
+          customerId: result.customerId,
+          subscriptionId: result.subscriptionId || result.paymentId
+        })
+        alert(`Successfully upgraded to ${planType === 'lifetime' ? 'Lifetime Access' : 'Premium'}!`)
+      }
+    } catch (error) {
+      console.error('Upgrade error:', error)
+      const errorMessage = handleApiError(error, 'Failed to process payment')
+      setAppError(errorMessage)
+    } finally {
+      setIsProcessing(false)
+    }
+  }
+
+  const handleCancelSubscription = async () => {
+    if (!user.subscriptionId) return
+    
+    setIsProcessing(true)
+    clearError()
+    
+    try {
+      const result = await stripeService.cancelSubscription(user.subscriptionId)
+      
+      if (result.success) {
+        cancelSubscription()
+        alert('Subscription cancelled successfully. You will retain access until the end of your billing period.')
+      }
+    } catch (error) {
+      console.error('Cancellation error:', error)
+      const errorMessage = handleApiError(error, 'Failed to cancel subscription')
+      setAppError(errorMessage)
+    } finally {
+      setIsProcessing(false)
+    }
   }
 
   const features = [

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react'
+import { geolocationService } from '../services/api'
 
 const AppContext = createContext()
 
@@ -16,32 +17,41 @@ export const AppProvider = ({ children }) => {
     userId: 'user_' + Date.now(),
     email: '',
     subscriptionStatus: 'free',
-    currentState: ''
+    currentState: '',
+    customerId: null,
+    subscriptionId: null
   })
   const [location, setLocation] = useState(null)
   const [recordings, setRecordings] = useState([])
   const [incidentCards, setIncidentCards] = useState([])
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState(null)
 
-  // Get user's location on app load
+  // Get user's location on app load and determine state
   useEffect(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          setLocation({
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude
-          })
-          // In a real app, you'd reverse geocode to get the state
-          // For demo purposes, we'll set a default state
-          setUser(prev => ({ ...prev, currentState: 'California' }))
-        },
-        (error) => {
-          console.warn('Location access denied:', error)
-          // Fallback to asking user for state
-          setUser(prev => ({ ...prev, currentState: 'Unknown' }))
-        }
-      )
+    const initializeLocation = async () => {
+      try {
+        setIsLoading(true)
+        const position = await geolocationService.getCurrentPosition()
+        setLocation(position)
+        
+        // Get state from coordinates
+        const state = await geolocationService.getStateFromCoordinates(
+          position.latitude, 
+          position.longitude
+        )
+        
+        setUser(prev => ({ ...prev, currentState: state }))
+      } catch (error) {
+        console.warn('Location initialization failed:', error)
+        setUser(prev => ({ ...prev, currentState: 'Unknown' }))
+        setError('Location access denied. Some features may be limited.')
+      } finally {
+        setIsLoading(false)
+      }
     }
+
+    initializeLocation()
   }, [])
 
   const addRecording = (recording) => {
@@ -52,8 +62,37 @@ export const AppProvider = ({ children }) => {
     setIncidentCards(prev => [...prev, card])
   }
 
-  const upgradeSubscription = () => {
-    setUser(prev => ({ ...prev, subscriptionStatus: 'premium' }))
+  const upgradeSubscription = (subscriptionData = {}) => {
+    setUser(prev => ({ 
+      ...prev, 
+      subscriptionStatus: 'premium',
+      customerId: subscriptionData.customerId || prev.customerId,
+      subscriptionId: subscriptionData.subscriptionId || prev.subscriptionId
+    }))
+  }
+
+  const cancelSubscription = () => {
+    setUser(prev => ({ 
+      ...prev, 
+      subscriptionStatus: 'free',
+      subscriptionId: null
+    }))
+  }
+
+  const updateUserState = (state) => {
+    setUser(prev => ({ ...prev, currentState: state }))
+  }
+
+  const clearError = () => {
+    setError(null)
+  }
+
+  const setAppLoading = (loading) => {
+    setIsLoading(loading)
+  }
+
+  const setAppError = (errorMessage) => {
+    setError(errorMessage)
   }
 
   const value = {
@@ -67,7 +106,14 @@ export const AppProvider = ({ children }) => {
     addRecording,
     incidentCards,
     addIncidentCard,
-    upgradeSubscription
+    upgradeSubscription,
+    cancelSubscription,
+    updateUserState,
+    isLoading,
+    setAppLoading,
+    error,
+    setAppError,
+    clearError
   }
 
   return (

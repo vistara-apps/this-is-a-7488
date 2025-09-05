@@ -1,14 +1,17 @@
 import React, { useState } from 'react'
 import { useApp } from '../context/AppContext'
 import { ScriptInput } from './ScriptInput'
-import { MessageSquare, Zap, Globe, Crown } from 'lucide-react'
+import { openaiService, handleApiError } from '../services/api'
+import { getStateLegalInfo, getDefaultLegalInfo } from '../data/stateLegalInfo'
+import { MessageSquare, Zap, Globe, Crown, AlertCircle } from 'lucide-react'
 
 export const ScriptGenerator = () => {
-  const { user } = useApp()
+  const { user, setAppError, clearError } = useApp()
   const [selectedScenario, setSelectedScenario] = useState('')
   const [selectedLanguage, setSelectedLanguage] = useState('English')
   const [generatedScript, setGeneratedScript] = useState('')
   const [isGenerating, setIsGenerating] = useState(false)
+  const [useAI, setUseAI] = useState(false)
 
   const scenarios = [
     'Traffic Stop',
@@ -40,18 +43,40 @@ export const ScriptGenerator = () => {
     if (!selectedScenario) return
 
     setIsGenerating(true)
+    clearError()
+    
     try {
-      // Simulate AI generation for demo
-      await new Promise(resolve => setTimeout(resolve, 1500))
+      let script = ''
       
-      const baseScript = predefinedScripts[selectedScenario]?.[selectedLanguage] || 
-        predefinedScripts[selectedScenario]?.['English'] || 
-        "I'm exercising my right to remain silent. I do not consent to searches. Am I free to go?"
+      if (useAI && user.subscriptionStatus === 'premium') {
+        // Use OpenAI API for premium users
+        script = await openaiService.generateScript(
+          selectedScenario, 
+          selectedLanguage, 
+          user.currentState
+        )
+      } else {
+        // Use predefined scripts for free users or when AI is disabled
+        const stateInfo = getStateLegalInfo(user.currentState) || getDefaultLegalInfo()
+        const scenarioKey = selectedScenario.toLowerCase().replace(/\s+/g, '')
+        
+        script = stateInfo.scriptExamples[scenarioKey] || 
+                predefinedScripts[selectedScenario]?.[selectedLanguage] || 
+                predefinedScripts[selectedScenario]?.['English'] || 
+                "I'm exercising my right to remain silent. I do not consent to searches. Am I free to go?"
+      }
       
-      setGeneratedScript(baseScript)
+      setGeneratedScript(script)
     } catch (error) {
       console.error('Error generating script:', error)
-      setGeneratedScript("I'm exercising my right to remain silent. I do not consent to searches.")
+      const errorMessage = handleApiError(error, 'Failed to generate script')
+      setAppError(errorMessage)
+      
+      // Fallback to predefined script
+      const fallbackScript = predefinedScripts[selectedScenario]?.[selectedLanguage] || 
+        predefinedScripts[selectedScenario]?.['English'] || 
+        "I'm exercising my right to remain silent. I do not consent to searches."
+      setGeneratedScript(fallbackScript)
     } finally {
       setIsGenerating(false)
     }
